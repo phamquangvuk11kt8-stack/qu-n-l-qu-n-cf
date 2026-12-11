@@ -81,7 +81,8 @@ const addDays=(s,n)=>{const d=new Date(s+'T12:00:00');d.setDate(d.getDate()+n);r
 const vd=s=>String(s||'').slice(8)+'/'+String(s||'').slice(5,7);
 const ld=(st,k,d)=>{try{const v=st.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
 const wr=(st,k,v)=>{try{st.setItem(k,JSON.stringify(v))}catch(e){}};
-let U=Date.now();const uid=()=>++U;
+// Mã id theo thời gian (micro giây) + số ngẫu nhiên: nhiều máy cùng thêm dữ liệu không bị trùng id.
+let U=0;const uid=()=>U=Math.max(U+1,Date.now()*1000+Math.floor(Math.random()*1000));
 const r3=x=>Math.round(x*1000)/1000;
 const okImg=u=>typeof u==='string'&&/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(u);
 const now5=()=>new Date().toTimeString().slice(0,5);
@@ -136,15 +137,73 @@ function mig(D){let ch=0;
   D.set=Object.assign({name:'Cà Phê Đambri',addr:'',phone:'',owner:'',vat:8,foot:'Cảm ơn quý khách!'},D.set||{});
   if(D.set.qr&&!okImg(D.set.qr)){D.set.qr='';ch=1}
   return ch}
-let S,user=null,pm=null,payOpen=0,cart={},po=null,obn='',ogh='',curPg='',oc='Tất cả',oq='',cr={pg:1,q:'',f:'',sel:null},sa=addDays(TD(),-29),sb=TD();
-// Lưu thất bại: báo rõ và quay về bản đã lưu gần nhất để màn hình không hiển thị dữ liệu chưa được lưu.
-function save(){try{localStorage.setItem('gc1',JSON.stringify(S));return true}catch(e){
-  alert('LỖI: KHÔNG LƯU ĐƯỢC DỮ LIỆU ('+(e&&e.name||e)+').\nBộ nhớ trình duyệt có thể đã đầy hoặc bị chặn.\nThao tác vừa rồi CHƯA được lưu và đã được hoàn tác.\nHãy tải file sao lưu và xóa bớt ảnh món.');
-  const D=ld(localStorage,'gc1',null);if(D){mig(D);S=D;if(user)user=S.staff.find(x=>x.id===user.id)||user}return false}}
-{let raw=null,D=null;try{raw=localStorage.getItem('gc1')}catch(e){alert('Trình duyệt đang chặn bộ nhớ cục bộ: dữ liệu sẽ KHÔNG được lưu lại.')}
-  if(raw){try{D=JSON.parse(raw)}catch(e){let k='gc1_loi_'+Date.now();try{localStorage.setItem(k,raw)}catch(x){k=''}alert('Dữ liệu đã lưu bị hỏng, không đọc được.'+(k?' Bản gốc được giữ trong khóa "'+k+'".':' KHÔNG giữ được bản gốc (bộ nhớ đầy).')+'\nỨng dụng tạm dùng dữ liệu mẫu; hãy dùng "Khôi phục từ file" trong Cài đặt.')}}
-  const fresh=!D||typeof D!=='object';S=fresh?seed():D;if(mig(S)||(fresh&&!raw))save()}
-SHOP=S.set.name;document.title='Quản lý quán cà phê – '+SHOP;
+const K=['menu','staff','shifts','stock','recipes','orders'];
+let S={menu:[],staff:[],shifts:[],stock:[],recipes:[],orders:[],log:[],set:{}},user=null,pm=null,payOpen=0,cart={},po=null,obn='',ogh='',curPg='',oc='Tất cả',oq='',cr={pg:1,q:'',f:'',sel:null},sa=addDays(TD(),-29),sb=TD();
+
+/* ===== Dữ liệu dùng chung qua Firebase Firestore: mỗi bản ghi là 1 tài liệu {j: JSON}, cài đặt & nhật ký ở cfg/set, cfg/log ===== */
+// FBX: hàm Firebase (gán khi thư viện tải xong). SY: bản đã đồng bộ của từng tài liệu, để chỉ gửi phần thay đổi.
+let FBX=null,SY={},started=0,setCh=0,rfH=0;
+const docOf=(k,r)=>k==='orders'?{j:JSON.stringify(r),ngay:String(r.ngay||'')}:k==='stock'?{j:JSON.stringify(r),sl:+r.sl||0}:{j:JSON.stringify(r)};
+// Gửi các bản ghi thay đổi lên máy chủ. Mất mạng thì Firebase giữ trong máy và tự gửi khi có mạng lại.
+// Tồn kho chỉ đổi số lượng thì gửi dạng cộng/trừ (increment) để 2 máy bán cùng lúc không ghi đè nhau.
+function save(){if(!FBX)return false;const F=FBX,ops=[];
+  K.forEach(k=>{const seen={};S[k].forEach(r=>{const key=k+'/'+r.id,s=JSON.stringify(r);seen[key]=1;if(SY[key]===s)return;
+      let p=null;if(k==='stock'&&SY[key]){p=JSON.parse(SY[key]);p.sl=r.sl}
+      ops.push(p&&JSON.stringify(p)===s?[key,{sl:F.increment(r3(r.sl-JSON.parse(SY[key]).sl))},1]:[key,docOf(k,r)]);SY[key]=s});
+    Object.keys(SY).forEach(key=>{if(key.startsWith(k+'/')&&!seen[key]){ops.push([key,null]);delete SY[key]}})});
+  ['set','log'].forEach(c=>{const key='cfg/'+c,s=JSON.stringify(S[c]);if(SY[key]!==s){ops.push([key,{j:s}]);SY[key]=s}});
+  for(let i=0;i<ops.length;i+=400){const b=F.writeBatch(F.db);
+    ops.slice(i,i+400).forEach(([key,d,u])=>{const ref=F.doc(F.db,...key.split('/'));d==null?b.delete(ref):u?b.update(ref,d):b.set(ref,d)});
+    b.commit().catch(e=>{console.error(e);alert('LỖI: MÁY CHỦ TỪ CHỐI LƯU DỮ LIỆU ('+(e&&(e.code||e.message)||e)+').\nThao tác vừa rồi KHÔNG được lưu; màn hình sẽ tự quay về dữ liệu trên máy chủ.')})}
+  return true}
+// Nhận thay đổi từ máy chủ (của máy khác hoặc của chính máy này). Trả về 1 nếu có thay đổi từ máy khác.
+function applySnap(k,snap){let ext=0;
+  snap.docChanges().forEach(c=>{const d=c.doc,x=d.data(),key=k+'/'+d.id;if(!d.metadata.hasPendingWrites)ext=1;
+    if(k==='cfg'){if(c.type!=='removed'&&(d.id==='set'||d.id==='log')){S[d.id]=JSON.parse(x.j);SY[key]=x.j;if(d.id==='set')setCh=1}return}
+    const i=S[k].findIndex(r=>String(r.id)===d.id);
+    if(c.type==='removed'){if(i>=0)S[k].splice(i,1);delete SY[key];return}
+    const r=JSON.parse(x.j);if(k==='stock')r.sl=r3(+x.sl||0);if(r.id>U)U=r.id;
+    SY[key]=JSON.stringify(r);if(i>=0)S[k][i]=r;else S[k].push(r)});
+  if(k!=='cfg')S[k].sort((a,b)=>a.id-b.id);
+  if(user)user=S.staff.find(s=>s.id===user.id)||user;
+  return ext}
+// shortcut: chỉ tải đơn 90 ngày gần nhất (tiết kiệm lượt đọc miễn phí); thống kê quá 90 ngày sẽ thiếu đơn cũ – cần thì bỏ điều kiện where.
+function startSync(){const F=FBX,got={},fresh={};
+  const L=(k,q)=>F.onSnapshot(q,{includeMetadataChanges:true},snap=>{const ext=applySnap(k,snap);got[k]=1;fresh[k]=!snap.metadata.fromCache;
+      if(!started)boot(got,fresh);else if(ext)refreshSoon()},
+    e=>{console.error(e);msg('Không đọc được dữ liệu từ máy chủ ('+esc(e.code||e.message)+').<br>Hãy kiểm tra mục Rules (Quy tắc) của Firestore, rồi mở lại app.')});
+  K.forEach(k=>L(k,k==='orders'?F.query(F.collection(F.db,'orders'),F.where('ngay','>=',addDays(TD(),-90))):F.collection(F.db,k)));
+  L('cfg',F.collection(F.db,'cfg'))}
+function boot(got,fresh){const A=K.concat('cfg');if(!A.every(k=>got[k]))return;
+  const empty=K.every(k=>!S[k].length)&&!SY['cfg/set'];
+  if(empty&&!A.every(k=>fresh[k]))return msg('Đang tải dữ liệu từ máy chủ…<br><small>Lần đầu dùng trên máy này cần có mạng.</small>');
+  started=1;empty?rFirst():start()}
+function start(){if(mig(S))save();SHOP=S.set.name;document.title='Quản lý quán cà phê – '+SHOP;
+  // Một tài khoản dùng chung cả quán: vào thẳng bằng nhân viên Quản lý đầu tiên.
+  const a=s=>s.tt==='Hoạt động';user=S.staff.find(s=>a(s)&&s.cv==='Quản lý')||S.staff.find(a)||S.staff[0];
+  if(!user){user={id:uid(),ma:'NV001',ten:'Quản lý',cv:'Quản lý',tt:'Hoạt động'};S.staff.push(user)}
+  user.cv='Quản lý';save();shell();go(home0())}
+// Có thay đổi từ máy khác: vẽ lại trang hiện tại (đợi nếu đang mở hộp thoại hoặc đang gõ).
+function refreshSoon(t){clearTimeout(rfH);rfH=setTimeout(()=>{const a=document.activeElement;
+  if(!$('#nav'))return;if($('#md').style.display==='block'||(a&&a.matches&&a.matches('input:not([type=file]),textarea,select')))return refreshSoon(1500);
+  if(setCh){setCh=0;SHOP=S.set.name;document.title='Quản lý quán cà phê – '+SHOP;shell()}draw()},t||300)}
+const lgWrap=h=>`<div class="lg"><div><div style="font-size:90px">☕</div><div style="font:800 38px 'Playfair Display',serif;letter-spacing:.05em">${esc(SHOP.toUpperCase())}</div><p style="font-style:italic;max-width:30ch;margin:12px auto">Một tách cà phê ngon, khởi đầu cho một ngày tuyệt vời!</p></div><div><div class="bx fm">${h}</div></div></div>`;
+function msg(t){cls();$('#app').innerHTML=lgWrap(`<p style="text-align:center;margin:0">${t}</p>`)}
+function rAuth(){cls();$('#app').innerHTML=lgWrap(`<h3 style="text-align:center;font-size:26px">ĐĂNG NHẬP</h3><p style="text-align:center;margin:0;color:var(--mut)">Tài khoản dùng chung của quán (mỗi máy chỉ cần đăng nhập 1 lần)</p><label>Email<input id="lu" type="email" autocomplete="username"></label><label>Mật khẩu<input id="lp" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')login()"></label><button class="btn or" style="min-height:48px" onclick="login()">ĐĂNG NHẬP</button>`);setTimeout(()=>{const e=$('#lu');if(e)e.focus()},0)}
+function login(){const e=$('#lu').value.trim(),p=$('#lp').value;if(!e||!p)return toast('Vui lòng nhập email và mật khẩu');
+  FBX.signIn(e,p).catch(x=>{const c=x&&x.code||'';toast(/invalid|wrong|not-found|credential/.test(c)?'Sai email hoặc mật khẩu':c==='auth/network-request-failed'?'Không có mạng, hãy thử lại':c==='auth/too-many-requests'?'Thử sai quá nhiều lần, đợi vài phút rồi thử lại':'Lỗi đăng nhập: '+c)})}
+function logout(){if(!confirm('Đăng xuất khỏi máy này? Lần sau mở app cần nhập lại email và mật khẩu.'))return;FBX.signOut().then(()=>location.reload())}
+// Kho dữ liệu chung còn trống (lần đầu): chọn dữ liệu ban đầu.
+function rFirst(){const D=ld(localStorage,'gc1',null),ok=D&&Array.isArray(D.orders)&&Array.isArray(D.menu);
+  $('#app').innerHTML=lgWrap(`<h3 style="text-align:center;font-size:24px">BẮT ĐẦU</h3><p style="margin:0;color:var(--mut)">Kho dữ liệu chung đang trống. Chọn dữ liệu ban đầu cho quán:</p>
+  <label class="btn or phb">⬆ Khôi phục từ file sao lưu (.json)<input type="file" accept=".json,application/json" hidden onchange="restore(this.files[0]);this.value=''"></label>
+  ${ok?`<button class="btn" onclick="useLocal()">📱 Dùng dữ liệu đang có trên máy này (${D.orders.length} đơn, ${D.menu.length} món)</button>`:''}
+  <button class="btn gh" onclick="if(confirm('Dùng dữ liệu mẫu (món, kho, đơn hàng mẫu)?'))useData(seed())">Dùng dữ liệu mẫu</button>`)}
+function useLocal(){const D=ld(localStorage,'gc1',null);if(D&&confirm('Đưa dữ liệu đang có trên máy này lên kho dữ liệu chung?'))useData(D)}
+// Thay toàn bộ dữ liệu chung bằng D (khôi phục / lần đầu). Xóa luôn cả đơn cũ hơn 90 ngày đang có trên máy chủ.
+async function useData(D){mig(D);
+  if(user){try{(await FBX.getDocs(FBX.collection(FBX.db,'orders'))).forEach(d=>{const key='orders/'+d.id;if(!(key in SY))SY[key]=''})}catch(e){return alert('Cần có mạng để khôi phục dữ liệu. Dữ liệu hiện tại giữ nguyên.')}}
+  S=D;save();user=null;start();toast('Đã cập nhật dữ liệu')}
 const lg=(a,b,c)=>{S.log.unshift([a,b,c]);if(S.log.length>100)S.log.length=100};
 
 /* ===== Cấu hình các màn hình quản lý (dùng chung một bộ thêm/sửa/xóa) ===== */
@@ -169,27 +228,14 @@ const kc=(ic,l,v,sub)=>`<div class="kc"><i>${ic}</i><div><small>${l}</small><b>$
 const isQL=()=>!!user&&user.cv==='Quản lý';
 const can=p=>isQL()||['order','menu','stock'].includes(p);
 const home0=()=>isQL()?'home':'order';
-function rLogin(){cls();const hint=S.staff.some(s=>s.ma==='NV001'&&s.doi&&s.mh&&s.tt==='Hoạt động'&&hashPw('123',s.salt)===s.mh);
-  $('#app').innerHTML=`<div class="lg"><div><div style="font-size:90px">☕</div><div style="font:800 38px 'Playfair Display',serif;letter-spacing:.05em">${esc(SHOP.toUpperCase())}</div><p style="font-style:italic;max-width:30ch;margin:12px auto">Một tách cà phê ngon, khởi đầu cho một ngày tuyệt vời!</p></div><div><div class="bx fm"><h3 style="text-align:center;font-size:26px">ĐĂNG NHẬP</h3><p style="text-align:center;margin:0;color:var(--mut)">Chào mừng bạn quay trở lại!</p><label>Tài khoản<input id="lu" autocomplete="username" autocapitalize="characters" placeholder="Mã nhân viên"></label><label>Mật khẩu<input id="lp" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')login()"></label><button class="btn or" style="min-height:48px" onclick="login()">ĐĂNG NHẬP</button>${hint?'<small style="color:var(--mut);text-align:center">Lần đầu sử dụng: tài khoản NV001, mật khẩu 123. Bạn sẽ phải đổi mật khẩu ngay sau khi đăng nhập.</small>':''}</div></div></div>`;setTimeout(()=>{const e=$('#lu');if(e)e.focus()},0)}
-function login(){const ma=$('#lu').value.trim().toUpperCase(),pw=$('#lp').value,u=S.staff.find(s=>String(s.ma).toUpperCase()===ma&&s.tt==='Hoạt động');
-  if(!u||!u.mh||hashPw(pw,u.salt)!==u.mh)return toast('Sai tài khoản hoặc mật khẩu');
-  user=u;if(u.doi)return chPw(1);wr(sessionStorage,'gc_u',u.ma);shell();go(home0())}
-function chPw(f){mod(`<h3>🔑 ĐỔI MẬT KHẨU</h3>${f?'<p>Bạn đang dùng mật khẩu mặc định hoặc mật khẩu do quản lý cấp. Hãy đặt mật khẩu mới để tiếp tục.</p>':''}<div class="fm">${f?'':'<label>Mật khẩu hiện tại<input id="c0" type="password" autocomplete="current-password"></label>'}<label>Mật khẩu mới (ít nhất 6 ký tự)<input id="c1" type="password" autocomplete="new-password"></label><label>Nhập lại mật khẩu mới<input id="c2" type="password" autocomplete="new-password" onkeydown="if(event.key==='Enter')doChPw(${f})"></label></div><div class="rbs"><button class="btn ok" onclick="doChPw(${f})">Lưu mật khẩu</button><button class="btn gh" onclick="${f?"go('out')":'cls()'}">${f?'Đăng xuất':'Đóng'}</button></div>`);setTimeout(()=>$(f?'#c1':'#c0').focus(),0)}
-function doChPw(f){const a=$('#c1').value,b=$('#c2').value;
-  if(!f&&hashPw($('#c0').value,user.salt)!==user.mh)return toast('Mật khẩu hiện tại không đúng');
-  if(a.length<6)return toast('Mật khẩu mới phải có ít nhất 6 ký tự');if(a!==b)return toast('Hai lần nhập mật khẩu không khớp');
-  if(hashPw(a,user.salt)===user.mh)return toast('Mật khẩu mới phải khác mật khẩu cũ');
-  Object.assign(user,mkPw(a),{doi:0});if(!save())return;
-  cls();toast('Đã đổi mật khẩu');if(f){wr(sessionStorage,'gc_u',user.ma);shell();go(home0())}}
-function logout(){if(cartItems().length&&!confirm('Đơn đang soạn chưa lưu sẽ bị mất. Vẫn đăng xuất?'))return;go('out')}
 // Đã ẩn khỏi thanh menu theo yêu cầu: Công thức, List đơn hàng, Nhân viên, Ca trực (mã vẫn giữ để bật lại bằng cách thêm vào danh sách này).
 const PG=[['order','🛒 ĐƠN HÀNG'],['menu','📋 MENU'],['stock','📦 KHO'],['stats','📊 THỐNG KÊ'],['home','🏠 TRANG CHỦ'],['set','⚙️ CÀI ĐẶT']];
 function shell(){const h=new Date().getHours(),ca=h>=6&&h<14?['Sáng','06:00 - 14:00']:h>=14&&h<22?['Chiều','14:00 - 22:00']:['Tối','22:00 - 06:00'],fx=S.set.ca&&CAS[S.set.ca];
-  $('#app').innerHTML=`<div id="hd"><div class="top"><div><div class="logo">☕ ${esc(SHOP)}</div>${S.set.addr||S.set.phone?`<small style="color:var(--mut)">${esc(S.set.addr)}${S.set.addr&&S.set.phone?' · ':''}${esc(S.set.phone)}</small>`:''}</div><div class="hi">Chào mừng ${esc(user.ten)} quay trở lại!</div><div class="pill"><small>CA LÀM VIỆC</small><br><b>${fx?esc(S.set.ca):ca[0]}</b> ${fx?CAS[S.set.ca]:ca[1]}</div><div class="pill"><small>NHÂN VIÊN</small><br><b>${esc(user.ten)}</b> · ${esc(user.cv)}</div>${S.set.owner?`<div class="pill"><small>CHỦ QUÁN</small><br><b>${esc(S.set.owner)}</b></div>`:''}<button class="btn gh" onclick="theme()" aria-label="Đổi giao diện sáng/tối">🌓</button></div><nav id="nav"></nav></div><main id="pg"></main><footer>Ngày: <span id="dt"></span> · Giờ: <span id="tm"></span> · ❤ ${esc(SHOP)} – Cảm ơn quý khách · <span style="color:var(--ok)">● Online</span></footer>`;tick()}
-function tick(){const d=new Date(),a=$('#dt');if(a){a.textContent=d.toLocaleDateString('vi-VN');$('#tm').textContent=d.toLocaleTimeString('vi-VN')}}setInterval(tick,1000);
-function go(p){if(p==='out'){user=null;cart={};po=null;obn=ogh='';pm=null;try{sessionStorage.removeItem('gc_u')}catch(e){}return rLogin()}
-  if(!can(p))p='order';curPg=p;cr={pg:1,q:'',f:'',sel:null};$('#nav').innerHTML=PG.filter(([k])=>can(k)).map(([k,v])=>`<button class="${k===p?'on':''}" onclick="go('${k}')">${v}</button>`).join('');
-  ({home:rHome,order:rOrder,stats:rStat,set:rSet}[p]||(()=>rCrud(p)))();window.scrollTo(0,0)}
+  $('#app').innerHTML=`<div id="hd"><div class="top"><div><div class="logo">☕ ${esc(SHOP)}</div>${S.set.addr||S.set.phone?`<small style="color:var(--mut)">${esc(S.set.addr)}${S.set.addr&&S.set.phone?' · ':''}${esc(S.set.phone)}</small>`:''}</div><div class="hi">Chào mừng ${esc(user.ten)} quay trở lại!</div><div class="pill"><small>CA LÀM VIỆC</small><br><b>${fx?esc(S.set.ca):ca[0]}</b> ${fx?CAS[S.set.ca]:ca[1]}</div><div class="pill"><small>NHÂN VIÊN</small><br><b>${esc(user.ten)}</b> · ${esc(user.cv)}</div>${S.set.owner?`<div class="pill"><small>CHỦ QUÁN</small><br><b>${esc(S.set.owner)}</b></div>`:''}<button class="btn gh" onclick="theme()" aria-label="Đổi giao diện sáng/tối">🌓</button></div><nav id="nav"></nav></div><main id="pg"></main><footer>Ngày: <span id="dt"></span> · Giờ: <span id="tm"></span> · ❤ ${esc(SHOP)} – Cảm ơn quý khách · <span id="net"></span></footer>`;tick()}
+function tick(){const d=new Date(),a=$('#dt');if(a){a.textContent=d.toLocaleDateString('vi-VN');$('#tm').textContent=d.toLocaleTimeString('vi-VN');$('#net').innerHTML=navigator.onLine?'<span style="color:var(--ok)">● Online</span>':'<span style="color:var(--rd)">● Mất mạng – dữ liệu tự gửi khi có mạng lại</span>'}}setInterval(tick,1000);
+function go(p){if(!can(p))p='order';curPg=p;cr={pg:1,q:'',f:'',sel:null};draw();window.scrollTo(0,0)}
+function draw(){const p=curPg;$('#nav').innerHTML=PG.filter(([k])=>can(k)).map(([k,v])=>`<button class="${k===p?'on':''}" onclick="go('${k}')">${v}</button>`).join('');
+  ({home:rHome,order:rOrder,stats:rStat,set:rSet}[p]||(()=>rCrud(p)))()}
 
 /* ===== Trang chủ ===== */
 const paid=o=>o.tt==='Đã thanh toán';
@@ -350,20 +396,23 @@ function csv(){const q=v=>{let s=String(v==null?'':v);if(typeof v==='string'&&/^
   dl(`don-hang_${sa}_${sb}.csv`,'﻿'+rows.map(r=>r.map(q).join(',')).join('\r\n'),'text/csv;charset=utf-8');toast('Đã tạo file CSV ('+L.length+' đơn), xem trong thư mục Tải xuống')}
 
 /* ===== Sao lưu & khôi phục ===== */
-function backup(){if(!isQL())return;dl(`sao-luu-quan-ca-phe_${TD()}.json`,JSON.stringify(S),'application/json');toast('Đã tạo file sao lưu, xem trong thư mục Tải xuống')}
-function restore(f){if(!f||!isQL())return;const r=new FileReader();r.onerror=()=>alert('Không đọc được file.');
+// Sao lưu gồm cả đơn cũ hơn 90 ngày (lấy thêm từ máy chủ).
+async function backup(){if(!isQL())return;let O=S.orders;
+  try{const a=await FBX.getDocs(FBX.collection(FBX.db,'orders'));O=[];a.forEach(d=>O.push(JSON.parse(d.data().j)));O.sort((x,y)=>x.id-y.id)}
+  catch(e){if(!confirm('Không tải được đơn cũ từ máy chủ (có thể đang mất mạng).\nVẫn sao lưu với đơn hàng 90 ngày gần nhất?'))return}
+  dl(`sao-luu-quan-ca-phe_${TD()}.json`,JSON.stringify({...S,orders:O}),'application/json');toast('Đã tạo file sao lưu, xem trong thư mục Tải xuống')}
+function restore(f){if(!f)return;const r=new FileReader();r.onerror=()=>alert('Không đọc được file.');
   r.onload=()=>{let D;try{D=JSON.parse(r.result)}catch(e){return alert('File không phải JSON hợp lệ. Dữ liệu hiện tại giữ nguyên.')}
     if(!D||typeof D!=='object'||!['menu','staff','stock','orders'].every(k=>Array.isArray(D[k])))return alert('File không đúng định dạng sao lưu của ứng dụng. Dữ liệu hiện tại giữ nguyên.');
-    mig(D);if(!D.staff.some(s=>s.cv==='Quản lý'&&s.tt==='Hoạt động'&&s.mh))return alert('File sao lưu không có tài khoản Quản lý nào đang hoạt động nên không thể khôi phục.');
-    if(!confirm(`Khôi phục sẽ THAY THẾ TOÀN BỘ dữ liệu hiện tại bằng dữ liệu trong file:\n${D.orders.length} đơn, ${D.menu.length} món, ${D.stock.length} nguyên liệu, ${D.staff.length} nhân viên.\n\nNên tải file sao lưu dữ liệu hiện tại trước. Tiếp tục?`))return;
-    try{localStorage.setItem('gc1',JSON.stringify(D))}catch(e){return alert('LỖI: Không lưu được dữ liệu khôi phục ('+(e&&e.name||e)+'). Dữ liệu cũ vẫn giữ nguyên.')}
-    try{sessionStorage.removeItem('gc_u')}catch(e){}alert('Đã khôi phục dữ liệu. Vui lòng đăng nhập lại.');location.reload()};
+    mig(D);const n=`${D.orders.length} đơn, ${D.menu.length} món, ${D.stock.length} nguyên liệu`;
+    if(!confirm(user?`Khôi phục sẽ THAY THẾ TOÀN BỘ dữ liệu dùng chung (trên MỌI máy) bằng dữ liệu trong file:\n${n}.\n\nNên tải file sao lưu dữ liệu hiện tại trước. Tiếp tục?`:`Dùng dữ liệu trong file (${n}) làm dữ liệu của quán?`))return;
+    useData(D)};
   r.readAsText(f)}
 
 /* ===== Cài đặt: thông tin quán, tài khoản, mã QR, ảnh món, sao lưu ===== */
 function rSet(){const c=S.set,F=(l,k,t)=>`<label>${l}<input id="s_${k}" type="${t||'text'}" value="${esc(c[k])}"></label>`;
   $('#pg').innerHTML=`<div class="g3"><div class="bx"><h3>🏪 THÔNG TIN QUÁN</h3><div class="fm">${F('Tên quán','name')}${F('Địa chỉ','addr')}${F('Số điện thoại','phone')}${F('Thuế VAT (%)','vat','number')}${F('Chân hóa đơn','foot')}</div></div><div class="bx"><h3>👤 THÔNG TIN CHỦ QUÁN VÀ TÀI KHOẢN</h3><div class="fm">${F('Tên chủ quán','owner')}<label>Tên hiển thị của bạn<input id="s_ten" value="${esc(user.ten)}"></label><label>Chức vụ<input value="${esc(user.cv)}" disabled title="Không thể tự đổi chức vụ của mình"></label><label>Ca làm việc<select id="s_ca"><option value="">Tự động theo giờ</option>${Object.keys(CAS).map(k=>`<option value="${k}" ${c.ca===k?'selected':''}>Ca ${k} (${CAS[k]})</option>`).join('')}</select></label></div></div><div class="bx"><h3>📲 MÃ QR THANH TOÁN CỦA CHỦ QUÁN</h3><p style="color:var(--mut);margin:0 0 8px">Tải ảnh mã QR ngân hàng hoặc ví của chủ quán. Mã sẽ được in ở cuối hóa đơn.</p><input type="file" accept="image/*" onchange="qrUp(this.files[0])">${okImg(c.qr)?`<img src="${c.qr}" alt="Mã QR thanh toán" style="display:block;width:180px;max-width:100%;margin:10px auto;background:#fff;border-radius:8px"><button class="btn gh" style="width:100%" onclick="S.set.qr='';saveSet()">Xóa mã QR</button>`:''}<label style="margin-top:10px">In mã QR trên hóa đơn<select id="s_qrb"><option value="always" ${(c.qrb||'always')==='always'?'selected':''}>Luôn in</option><option value="online" ${c.qrb==='online'?'selected':''}>Chỉ khi chuyển khoản hoặc thẻ</option><option value="never" ${c.qrb==='never'?'selected':''}>Không in</option></select></label></div></div>
-  <div class="bx" style="margin-top:14px"><h3>💾 SAO LƯU & KHÔI PHỤC DỮ LIỆU</h3><p style="color:var(--mut);margin:0 0 8px">Dữ liệu chỉ nằm trong trình duyệt này. Hãy tải file sao lưu thường xuyên. Khôi phục sẽ thay toàn bộ dữ liệu hiện tại bằng dữ liệu trong file.</p><div class="rbs"><button class="btn" onclick="backup()">⬇ Tải file sao lưu (.json)</button><label class="btn gh phb">⬆ Khôi phục từ file sao lưu<input type="file" accept=".json,application/json" hidden onchange="restore(this.files[0]);this.value=''"></label></div></div>
+  <div class="bx" style="margin-top:14px"><h3>💾 SAO LƯU & KHÔI PHỤC DỮ LIỆU</h3><p style="color:var(--mut);margin:0 0 8px">Dữ liệu lưu trên máy chủ, dùng chung cho mọi máy đã đăng nhập. Vẫn nên tải file sao lưu định kỳ. Khôi phục sẽ thay toàn bộ dữ liệu chung bằng dữ liệu trong file.</p><div class="rbs"><button class="btn" onclick="backup()">⬇ Tải file sao lưu (.json)</button><label class="btn gh phb">⬆ Khôi phục từ file sao lưu<input type="file" accept=".json,application/json" hidden onchange="restore(this.files[0]);this.value=''"></label><button class="btn gh" onclick="logout()">🚪 Đăng xuất khỏi máy này</button></div></div>
   <div class="bx" style="margin-top:14px"><h3>🖼 ẢNH MÓN TRONG MENU</h3><p style="color:var(--mut);margin:0 0 10px">Chụp ảnh sản phẩm thật rồi chọn ảnh cho từng món. Ảnh hiện ở màn hình Menu và màn hình Đơn hàng. Món chưa có ảnh vẫn hiện biểu tượng như cũ.</p><div id="phg"></div></div><div class="rbs"><button class="btn ok" onclick="saveSet()">💾 Lưu cài đặt</button></div>`;rPh()}
 function saveSet(){if(!isQL())return;if(!$('#s_name')){save();return}const g=k=>$('#s_'+k).value.trim();if(!g('name'))return toast('Vui lòng nhập tên quán');
   const vat=+g('vat');if(!isFinite(vat)||vat<0||vat>100)return toast('Thuế VAT phải từ 0 đến 100');
@@ -379,13 +428,23 @@ function rPh(){const g=$('#phg');if(!g)return;g.innerHTML=`<div class="phg">${S.
 function phUp(id,f){if(!f)return;const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const c=document.createElement('canvas'),k=Math.min(1,520/Math.max(im.width,im.height));c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);const m=S.menu.find(x=>x.id===id);if(!m)return;m.photo=c.toDataURL('image/jpeg',.82);if(!save())return rPh();rPh();toast('Đã lưu ảnh món')};im.onerror=()=>toast('Không đọc được ảnh này');im.src=r.result};r.readAsDataURL(f)}
 function phDel(id){const m=S.menu.find(x=>x.id===id);if(!m||!confirm('Xóa ảnh của món "'+m.ten+'"?'))return;delete m.photo;if(save())toast('Đã xóa ảnh');rPh()}
 
-/* ===== Khởi động: một người dùng nên vào thẳng bằng tài khoản Quản lý, không cần đăng nhập (theo yêu cầu) ===== */
-// Muốn bật lại đăng nhập: thay khối dưới bằng rLogin() và thêm lại nút Đổi mật khẩu/Đăng xuất trong shell().
-{const a=s=>s.tt==='Hoạt động';user=S.staff.find(s=>a(s)&&s.cv==='Quản lý')||S.staff.find(a)||S.staff[0];
-  if(!user){user={id:uid(),ma:'NV001',ten:'Quản lý',cv:'Quản lý',tt:'Hoạt động'};S.staff.push(user);save()}
-  user.cv='Quản lý';shell();go(home0())}
+/* ===== Khởi động: chờ thư viện Firebase (khối script cuối trang) → đăng nhập tài khoản chung → tải dữ liệu ===== */
+let subd=0;
+function fbInit(F){FBX=F;F.onAuth(u=>{if(!u){if(started)location.reload();else rAuth()}else if(!subd){subd=1;msg('Đang tải dữ liệu…');startSync()}})}
+msg('Đang kết nối…');setTimeout(()=>{if(!FBX)msg('Không tải được thư viện Firebase.<br>Lần đầu mở app cần có mạng. Kiểm tra mạng rồi mở lại app.')},15000);
 // Cài như app trên điện thoại và mở được khi mất mạng (chỉ chạy khi đặt trên web https, không chạy khi mở file trực tiếp).
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
+<!--FB-->
+<script type="module">
+// Cấu hình dự án Firebase "cafe-dambri" (công khai được; dữ liệu được bảo vệ bằng đăng nhập + Rules của Firestore).
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,collection,doc,query,where,onSnapshot,writeBatch,getDocs,increment} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+const app=initializeApp({apiKey:"AIzaSyDRrsId9OIjgyle9wD0sxwprk9QBd0lgTI",authDomain:"cafe-dambri.firebaseapp.com",projectId:"cafe-dambri",storageBucket:"cafe-dambri.firebasestorage.app",messagingSenderId:"1067866489646",appId:"1:1067866489646:web:030f1c4413c34021eb30bf"});
+const auth=getAuth(app),db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
+fbInit({db,collection,doc,query,where,onSnapshot,writeBatch,getDocs,increment,signIn:(e,p)=>signInWithEmailAndPassword(auth,e,p),signOut:()=>signOut(auth),onAuth:f=>onAuthStateChanged(auth,f)});
+</script>
+<!--/FB-->
 </body>
 </html>
