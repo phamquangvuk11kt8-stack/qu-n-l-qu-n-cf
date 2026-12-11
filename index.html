@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Quản lý quán cà phê – Cà Phê Đambri</title>
+<link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#3a1d0c"><link rel="apple-touch-icon" href="icon-192.png">
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;800&family=Be+Vietnam+Pro:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#f4ead7;--card:#fffaf0;--ink:#2d1a0e;--mut:#8a6f55;--dk:#3a1d0c;--bt:#6e3a10;--or:#d9660f;--line:#e2d2b8;--hd:#7a4510;--row:#fbf3e3;--ok:#2e9e4f;--bl:#1f7be0;--rd:#d63838;
@@ -383,6 +384,8 @@ function phDel(id){const m=S.menu.find(x=>x.id===id);if(!m||!confirm('Xóa ảnh
 {const a=s=>s.tt==='Hoạt động';user=S.staff.find(s=>a(s)&&s.cv==='Quản lý')||S.staff.find(a)||S.staff[0];
   if(!user){user={id:uid(),ma:'NV001',ten:'Quản lý',cv:'Quản lý',tt:'Hoạt động'};S.staff.push(user);save()}
   user.cv='Quản lý';shell();go(home0())}
+// Cài như app trên điện thoại và mở được khi mất mạng (chỉ chạy khi đặt trên web https, không chạy khi mở file trực tiếp).
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
 </html>
