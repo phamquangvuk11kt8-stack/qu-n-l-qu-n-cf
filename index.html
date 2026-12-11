@@ -229,7 +229,9 @@ const isQL=()=>!!user&&user.cv==='Quản lý';
 const can=p=>isQL()||['order','menu','stock'].includes(p);
 const home0=()=>isQL()?'home':'order';
 // Đã ẩn khỏi thanh menu theo yêu cầu: Công thức, List đơn hàng, Nhân viên, Ca trực (mã vẫn giữ để bật lại bằng cách thêm vào danh sách này).
-const PG=[['order','🛒 ĐƠN HÀNG'],['menu','📋 MENU'],['stock','📦 KHO'],['stats','📊 THỐNG KÊ'],['home','🏠 TRANG CHỦ'],['set','⚙️ CÀI ĐẶT']];
+// Đã bỏ mục Kho theo yêu cầu: KHO=0 thì ẩn trang Kho, ô tồn kho ở Trang chủ, và thanh toán không trừ/cảnh báo kho. Muốn dùng lại: đặt KHO=1.
+const KHO=0;
+const PG=[['order','🛒 ĐƠN HÀNG'],['menu','📋 MENU'],...(KHO?[['stock','📦 KHO']]:[]),['stats','📊 THỐNG KÊ'],['home','🏠 TRANG CHỦ'],['set','⚙️ CÀI ĐẶT']];
 function shell(){const h=new Date().getHours(),ca=h>=6&&h<14?['Sáng','06:00 - 14:00']:h>=14&&h<22?['Chiều','14:00 - 22:00']:['Tối','22:00 - 06:00'],fx=S.set.ca&&CAS[S.set.ca];
   $('#app').innerHTML=`<div id="hd"><div class="top"><div><div class="logo">☕ ${esc(SHOP)}</div>${S.set.addr||S.set.phone?`<small style="color:var(--mut)">${esc(S.set.addr)}${S.set.addr&&S.set.phone?' · ':''}${esc(S.set.phone)}</small>`:''}</div><div class="hi">Chào mừng ${esc(user.ten)} quay trở lại!</div><div class="pill"><small>CA LÀM VIỆC</small><br><b>${fx?esc(S.set.ca):ca[0]}</b> ${fx?CAS[S.set.ca]:ca[1]}</div><div class="pill"><small>NHÂN VIÊN</small><br><b>${esc(user.ten)}</b> · ${esc(user.cv)}</div>${S.set.owner?`<div class="pill"><small>CHỦ QUÁN</small><br><b>${esc(S.set.owner)}</b></div>`:''}<button class="btn gh" onclick="theme()" aria-label="Đổi giao diện sáng/tối">🌓</button></div><nav id="nav"></nav></div><main id="pg"></main><footer>Ngày: <span id="dt"></span> · Giờ: <span id="tm"></span> · ❤ ${esc(SHOP)} – Cảm ơn quý khách · <span id="net"></span></footer>`;tick()}
 function tick(){const d=new Date(),a=$('#dt');if(a){a.textContent=d.toLocaleDateString('vi-VN');$('#tm').textContent=d.toLocaleTimeString('vi-VN');$('#net').innerHTML=navigator.onLine?'<span style="color:var(--ok)">● Online</span>':'<span style="color:var(--rd)">● Mất mạng – dữ liệu tự gửi khi có mạng lại</span>'}}setInterval(tick,1000);
@@ -246,7 +248,7 @@ function rHome(){const td=TD(),day=d=>S.orders.filter(o=>o.ngay===d&&paid(o)).re
   $('#pg').innerHTML=`<div class="g4">${kc('💰','Doanh thu hôm nay',fmt(r),`<span class="${pc>=0?'up':'dn'}">${pc>=0?'▲':'▼'} ${Math.abs(pc)}% so với hôm qua</span>`)}${kc('⏳','Đơn hàng đang xử lý',S.orders.filter(o=>o.tt==='Đang xử lý').length+' đơn')}${kc('❌','Đơn hàng đã hủy',S.orders.filter(o=>o.tt==='Đã hủy').length+' đơn')}</div>
   <div class="bx" style="margin-bottom:14px"><h3>ĐƠN HÀNG GẦN ĐÂY</h3><div class="tw"><table><tr><th>Mã đơn</th><th>Khách hàng</th><th>Ngày</th><th>Tổng tiền</th><th>Trạng thái</th></tr>${rec.map(o=>`<tr><td>${esc(o.ma)}</td><td>${esc(o.kh)}</td><td>${esc(vd(o.ngay))}</td><td>${fmt(o.total)}</td><td><span class="b ${BM[o.tt]||'n'}">${esc(o.tt)}</span></td></tr>`).join('')}</table></div></div>
   <div class="g3"><div class="bx"><h3>🏆 TOP 5 SẢN PHẨM BÁN CHẠY</h3>${top5(S.orders.filter(paid)).map((a,i)=>hb(`${i+1}. ${esc(a[0])}`,a[2],a[1]+' ly','#e8821a')).join('')}</div>
-  <div class="bx"><h3>📦 TỒN KHO NGUYÊN LIỆU</h3>${low.map(s=>{const t=val(s,'_st');return hb(esc(s.ten),Math.min(100,s.sl/((s.min||1)*5)*100),esc(s.sl+' '+s.dv),t==='Còn hàng'?'#2e9e4f':t==='Sắp hết'?'#e8821a':'#d63838')}).join('')}</div>
+  ${KHO?`<div class="bx"><h3>📦 TỒN KHO NGUYÊN LIỆU</h3>${low.map(s=>{const t=val(s,'_st');return hb(esc(s.ten),Math.min(100,s.sl/((s.min||1)*5)*100),esc(s.sl+' '+s.dv),t==='Còn hàng'?'#2e9e4f':t==='Sắp hết'?'#e8821a':'#d63838')}).join('')}</div>`:''}
   <div class="bx"><h3>🔔 THÔNG BÁO</h3>${S.log.slice(0,4).map(l=>`<p style="margin:6px 0">${esc(l[0])} <b>${esc(l[1])}</b><br><small style="color:var(--mut)">${esc(l[2])}</small></p>`).join('')}<h3 style="margin-top:14px">⚡ PHÍM TẮT</h3><div class="rbs"><button class="btn" onclick="go('order')">Tạo đơn hàng</button><button class="btn" onclick="go('menu')">Quản lý menu</button><button class="btn" onclick="go('stats')">Thống kê</button></div></div></div>`}
 
 /* ===== Đơn hàng, đơn trả sau & thanh toán ===== */
@@ -295,7 +297,7 @@ function need(items){const use={},warn=[];
 function doPay(){if(!pm)return;const t=pt(),it=cartItems();if(!it.length)return toast('Chưa có món nào trong đơn');
   if(pm.pay==='Tiền mặt'&&pm.dua&&pm.dua<t.tong)return toast('Khách đưa chưa đủ tiền');
   const old=pend();if(po&&!old){po=null;cls();rOrder();return toast('Đơn đang mở đã được xử lý ở nơi khác, hãy kiểm tra lại')}
-  const k=need(it);if(k.warn.length&&!confirm('CẢNH BÁO KHO:\n• '+k.warn.join('\n• ')+'\n\nVẫn thanh toán? (Nguyên liệu thiếu chỉ trừ tới 0)'))return;
+  const k=KHO?need(it):{use:[],warn:[]};if(k.warn.length&&!confirm('CẢNH BÁO KHO:\n• '+k.warn.join('\n• ')+'\n\nVẫn thanh toán? (Nguyên liệu thiếu chỉ trừ tới 0)'))return;
   const o=mkOrder(old);
   o.kho=k.use.map(([sid,q])=>{const s=S.stock.find(x=>x.id===sid),d=r3(Math.min(q,Math.max(0,s.sl)));s.sl=r3(s.sl-d);return[sid,d]}).filter(x=>x[1]>0);
   if(old)Object.assign(old,o);else S.orders.push(o);
