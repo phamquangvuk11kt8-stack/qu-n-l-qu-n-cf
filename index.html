@@ -91,7 +91,7 @@ const okImg=u=>typeof u==='string'&&/^data:image\/(png|jpeg|gif|webp);base64,[A-
 const now5=()=>new Date().toTimeString().slice(0,5);
 function toast(m){const t=$('#toast');t.textContent=m;t.style.opacity=1;clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.opacity=0,2800)}
 function mod(h,w){$('#md').innerHTML=`<div class="ov"><div class="mb ${w?'w':''}">${h}</div></div>`;$('#md').style.display='block'}
-function cls(){$('#md').style.display='none';$('#md').innerHTML='';payOpen=0}
+function cls(){$('#md').style.display='none';$('#md').innerHTML=''}
 function theme(){const r=document.documentElement,d=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme:dark)').matches;r.dataset.theme=d?'light':'dark';wr(localStorage,'gc_th',r.dataset.theme)}
 {const t=ld(localStorage,'gc_th',null);if(t)document.documentElement.dataset.theme=t}
 function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
@@ -141,7 +141,7 @@ function mig(D){let ch=0;
   if(D.set.qr&&!okImg(D.set.qr)){D.set.qr='';ch=1}
   return ch}
 const K=['menu','staff','shifts','stock','recipes','orders'];
-let S={menu:[],staff:[],shifts:[],stock:[],recipes:[],orders:[],log:[],set:{}},user=null,pm=null,payOpen=0,cart={},po=null,obn='',ogh='',curPg='',oc='Tất cả',oq='',cr={pg:1,q:'',f:'',sel:null},sa=addDays(TD(),-29),sb=TD();
+let S={menu:[],staff:[],shifts:[],stock:[],recipes:[],orders:[],log:[],set:{}},user=null,pm=null,cart={},po=null,obn='',ogh='',curPg='',oc='Tất cả',oq='',cr={pg:1,q:'',f:'',sel:null},sa=addDays(TD(),-29),sb=TD();
 
 /* ===== Dữ liệu dùng chung qua Firebase Firestore: mỗi bản ghi là 1 tài liệu {j: JSON}, cài đặt & nhật ký ở cfg/set, cfg/log ===== */
 // FBX: hàm Firebase (gán khi thư viện tải xong). SY: bản đã đồng bộ của từng tài liệu, để chỉ gửi phần thay đổi.
@@ -278,22 +278,28 @@ function loadPend(id){const o=S.orders.find(x=>x.id===id&&x.tt==='Đang xử lý
   if(cartItems().length&&po!==id&&!confirm('Đơn đang soạn sẽ bị thay bằng đơn '+o.ma+'. Tiếp tục?'))return;
   const miss=[];cart={};o.items.forEach(i=>{const m=S.menu.find(x=>x.id===i.id)||S.menu.find(x=>x.ten===i.ten);if(m)cart[m.id]=(cart[m.id]||0)+i.sl;else miss.push(i.ten)});
   po=id;obn=o.ban||'';ogh=o.ghi||'';curPg==='order'?rOrder():go('order');if(miss.length)alert('Các món sau không còn trong menu nên không được đưa vào đơn: '+miss.join(', '))}
-function pt(){const sub=cartItems().reduce((s,x)=>s+x.sl*x.gia,0),gg=Math.min(sub,Math.max(0,pm.gg)),thue=pm.vat?(sub-gg)*S.set.vat/100:0;return{sub,gg,thue,tong:Math.round(sub-gg+thue)}}
-function openPay(){if(!cartItems().length)return toast('Chưa có món nào trong đơn');const o=pend();pm={kh:o?o.kh:'Khách vãng lai',sdt:o?o.sdt:'',gg:0,vat:0,pay:'Chuyển khoản',dua:0,ghi:ogh.trim(),ban:obn.trim()};rPay()}
-function rPay(){payOpen=1;const o=pend();
-  mod(`<h3 style="text-align:center">THANH TOÁN · ${esc(o?o.ma:nextMa('orders'))}${pm.ban?' · Bàn '+esc(pm.ban):''}</h3><div style="text-align:center;color:var(--mut)">Tổng cộng</div><div class="big" id="p4" style="text-align:center;background:var(--or);color:#fff;font-size:32px"></div>
-  <div class="pm" style="grid-template-columns:repeat(2,1fr)">${PAYS.map(p=>`<button class="${p===pm.pay?'on':''}" onclick="pm.pay='${p}';rPay()">${p}</button>`).join('')}</div>
-  ${pm.pay==='Chuyển khoản'?'<div id="pqr"></div>':''}
-  <details ${pm.more?'open':''} ontoggle="pm.more=this.open" style="margin:8px 0"><summary style="cursor:pointer;color:var(--mut);min-height:40px;display:flex;align-items:center">⚙ Tùy chọn khác: khách hàng, giảm giá, VAT</summary><div class="fm" style="margin-top:8px"><label>Khách hàng<input value="${esc(pm.kh)}" oninput="pm.kh=this.value"></label><label>Số điện thoại<input value="${esc(pm.sdt)}" oninput="pm.sdt=this.value"></label><label>Giảm giá (đ)<input type="number" min="0" value="${pm.gg||''}" oninput="pm.gg=Math.max(0,+this.value||0);pn()"></label><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto;min-height:0" ${pm.vat?'checked':''} onchange="pm.vat=this.checked?1:0;pn()"> Tính thuế VAT ${esc(S.set.vat)}%</label></div></details>
-  <div class="rbs"><button class="btn ok" style="min-height:54px;font-size:18px" onclick="doPay()">✔ THANH TOÁN (F9)</button></div>
-  <div class="rbs"><button class="btn gh" onclick="inHD(mkOrder(pend()),1)">🖨 In phiếu tạm tính</button><button class="btn gh" onclick="cls()">← Quay lại</button></div>`);
-  pn()}
-function pn(){const t=pt(),s=(i,v)=>{const e=$('#'+i);if(e)e.textContent=v};s('p4',fmt(t.tong));s('p6',fmt(Math.max(0,pm.dua-t.tong)));const q=$('#pqr');if(q)q.innerHTML=qrHtml(t.tong)}
+// Bấm THANH TOÁN là lưu hóa đơn ngay, rồi mới hiện mã QR. pm = hóa đơn vừa lưu đang mở trên màn hình QR (pm.id).
+function pt(items){const sub=items.reduce((s,x)=>s+x.sl*x.gia,0),gg=Math.min(sub,Math.max(0,pm.gg)),thue=pm.vat?(sub-gg)*S.set.vat/100:0;return{gg,thue,total:Math.round(sub-gg+thue)}}
+const payO=()=>pm&&S.orders.find(o=>o.id===pm.id&&paid(o));
+function rPay(){const o=payO();if(!o)return cls();
+  mod(`<h3 style="text-align:center">✅ ĐÃ LƯU HÓA ĐƠN ${esc(o.ma)}${o.ban?' · Bàn '+esc(o.ban):''}</h3>${pm.low?`<p style="color:var(--rd)">⚠️ Nguyên liệu sắp hết: ${esc(pm.low)}</p>`:''}<div style="text-align:center;color:var(--mut)">Tổng cộng</div><div class="big" id="p4" style="text-align:center;background:var(--or);color:#fff;font-size:32px"></div>
+  <div class="pm" style="grid-template-columns:repeat(2,1fr)">${PAYS.map(p=>`<button class="${p===o.pay?'on':''}" onclick="upPay({pay:'${p}'});rPay()">${p}</button>`).join('')}</div>
+  ${o.pay==='Chuyển khoản'?'<div id="pqr"></div>':''}
+  <details ${pm.more?'open':''} ontoggle="pm.more=this.open" style="margin:8px 0"><summary style="cursor:pointer;color:var(--mut);min-height:40px;display:flex;align-items:center">⚙ Tùy chọn khác: khách hàng, giảm giá, VAT</summary><div class="fm" style="margin-top:8px"><label>Khách hàng<input value="${esc(o.kh)}" onchange="upPay({kh:this.value.trim()||'Khách vãng lai'})"></label><label>Số điện thoại<input value="${esc(o.sdt)}" onchange="upPay({sdt:this.value.trim()})"></label><label>Giảm giá (đ)<input type="number" min="0" value="${pm.gg||''}" oninput="pm.gg=Math.max(0,+this.value||0);upPay()"></label><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto;min-height:0" ${pm.vat?'checked':''} onchange="pm.vat=this.checked?1:0;upPay()"> Tính thuế VAT ${esc(S.set.vat)}%</label></div></details>
+  <div class="rbs"><button class="btn" onclick="reprint(${o.id})">🖨 In hóa đơn</button><button class="btn ok" onclick="cls()">Đóng</button></div>
+  <div class="rbs"><button class="btn gh" onclick="undoPay(${o.id})">↩ Hủy hóa đơn này để sửa món</button></div>`);pn()}
+function pn(){const o=payO();if(!o)return;$('#p4').textContent=fmt(o.total);const q=$('#pqr');if(q)q.innerHTML=qrHtml(o.total,o.ma)}
+// Đổi hình thức thanh toán, khách, giảm giá, VAT của hóa đơn vừa lưu (cả dòng thông báo ở Trang chủ).
+function upPay(x){const o=payO();if(!o){cls();return toast('Hóa đơn này đã bị hủy hoặc xóa ở máy khác')}
+  Object.assign(o,x,pt(o.items));const l=S.log.find(l=>l[1]==='Đơn hàng '+o.ma+' đã thanh toán');if(l)l[2]=fmt(o.total)+' · '+o.pay+' · '+user.ten;
+  save();pn()}
+// Bấm nhầm hoặc khách gọi thêm: hủy hóa đơn vừa lưu và đưa món trở lại giỏ hàng.
+function undoPay(id){cancelOrd(id);const o=S.orders.find(x=>x.id===id);if(o&&o.tt!=='Đã hủy')return;
+  cls();if(o)o.items.forEach(i=>{if(S.menu.some(m=>m.id===i.id))cart[i.id]=i.sl});rOrder()}
 // Khung mã QR ở màn hình thanh toán: vẽ lại mỗi khi tổng tiền đổi (giảm giá, VAT).
-function qrHtml(a){const o=pend(),ma=o?o.ma:nextMa('orders'),src=qrFor(a,ma);
+function qrHtml(a,ma){const src=qrFor(a,ma);
   if(!src)return `<p style="margin:12px 0 0;padding:10px;border-radius:10px;background:var(--bg);color:var(--mut)">Chưa có mã QR. Vào ⚙️ Cài đặt → "Mã QR thanh toán của chủ quán" để nhập ngân hàng và số tài khoản.</p>`;
   return `<div style="text-align:center;margin-top:12px;background:#fff;color:#000;border-radius:12px;padding:12px"><img src="${src}" alt="Mã QR chuyển khoản" style="width:min(280px,100%);display:block;margin:0 auto"><div style="font-weight:700;margin-top:6px">${bankOk()?'Quét mã – số tiền đã có sẵn':'Quét mã để chuyển khoản'}</div><div style="font-size:22px;font-weight:800;color:#d9660f">${fmt(a)}</div>${bankOk()?`<div style="font-size:13px">${esc(bankName())} · ${esc(S.set.stk)}${S.set.ctk?' · '+esc(S.set.ctk):''}<br>Nội dung: ${esc(ascii(ma))}</div>`:''}</div>`}
-function mkOrder(old){const t=pt();return{id:old?old.id:uid(),ma:old?old.ma:nextMa('orders'),kh:String(pm.kh).trim()||'Khách vãng lai',sdt:String(pm.sdt).trim(),ban:pm.ban,ngay:TD(),gio:now5(),nv:user.ten,nvMa:user.ma,total:t.tong,tt:'Đã thanh toán',pay:pm.pay,items:cartItems(),ghi:pm.ghi,gg:t.gg,thue:t.thue,dua:pm.pay==='Tiền mặt'?pm.dua:0}}
 // Tính nguyên liệu cần trừ theo công thức (đã quy đổi về đơn vị của kho) và các cảnh báo.
 function need(items){const use={},warn=[];
   items.forEach(i=>{const m=S.menu.find(x=>x.id===i.id)||S.menu.find(x=>x.ten===i.ten),rs=m?S.recipes.filter(r=>r.ma===m.ma):[];
@@ -303,18 +309,17 @@ function need(items){const use={},warn=[];
       use[s.id]=(use[s.id]||0)+q*i.sl})});
   Object.entries(use).forEach(([id,q])=>{const s=S.stock.find(x=>x.id==id);if(s.sl<q-1e-9)warn.push(`Thiếu ${s.ten}: cần ${r3(q)} ${s.dv}, kho còn ${s.sl} ${s.dv}`)});
   return{use:Object.entries(use).map(([id,q])=>[+id,r3(q)]),warn}}
-function doPay(){if(!pm)return;const t=pt(),it=cartItems();if(!it.length)return toast('Chưa có món nào trong đơn');
-  if(pm.pay==='Tiền mặt'&&pm.dua&&pm.dua<t.tong)return toast('Khách đưa chưa đủ tiền');
-  const old=pend();if(po&&!old){po=null;cls();rOrder();return toast('Đơn đang mở đã được xử lý ở nơi khác, hãy kiểm tra lại')}
+function openPay(){const it=cartItems();if(!it.length)return toast('Chưa có món nào trong đơn');
+  const old=pend();if(po&&!old){po=null;rOrder();return toast('Đơn đang mở đã được xử lý ở nơi khác, hãy kiểm tra lại')}
   const k=KHO?need(it):{use:[],warn:[]};if(k.warn.length&&!confirm('CẢNH BÁO KHO:\n• '+k.warn.join('\n• ')+'\n\nVẫn thanh toán? (Nguyên liệu thiếu chỉ trừ tới 0)'))return;
-  const o=mkOrder(old);
+  const p={gg:0,vat:0};pm=p;
+  const o={id:old?old.id:uid(),ma:old?old.ma:nextMa('orders'),kh:old?old.kh:'Khách vãng lai',sdt:old?old.sdt:'',ban:obn.trim(),ngay:TD(),gio:now5(),nv:user.ten,nvMa:user.ma,tt:'Đã thanh toán',pay:'Chuyển khoản',items:it,ghi:ogh.trim(),...pt(it)};
   o.kho=k.use.map(([sid,q])=>{const s=S.stock.find(x=>x.id===sid),d=r3(Math.min(q,Math.max(0,s.sl)));s.sl=r3(s.sl-d);return[sid,d]}).filter(x=>x[1]>0);
   if(old)Object.assign(old,o);else S.orders.push(o);
   lg('🟢','Đơn hàng '+o.ma+' đã thanh toán',fmt(o.total)+' · '+o.pay+' · '+user.ten);
-  const low=k.use.map(([sid])=>S.stock.find(x=>x.id===sid)).filter(s=>s.sl<=(s.min||0)).map(s=>s.ten+' ('+s.sl+' '+s.dv+')');
-  if(!save()){cls();return rOrder()}
-  newOrd();
-  mod(`<h3 style="text-align:center">✅ Thanh toán thành công</h3>${low.length?`<p style="color:var(--rd)">⚠️ Nguyên liệu sắp hết: ${esc(low.join(', '))}</p>`:''}<div class="rb80">${recHtml(o)}</div><div class="rbs"><button class="btn" onclick="reprint(${o.id})">🖨 In hóa đơn</button><button class="btn gh" onclick="cls()">Đóng</button></div>`)}
+  p.id=o.id;p.low=k.use.map(([sid])=>S.stock.find(x=>x.id===sid)).filter(s=>s.sl<=(s.min||0)).map(s=>s.ten+' ('+s.sl+' '+s.dv+')').join(', ');
+  if(!save())return rOrder();
+  newOrd();pm=p;rPay()}
 function cancelOrd(id){const o=S.orders.find(x=>x.id===id);if(!o||o.tt==='Đã hủy')return;
   if(o.tt==='Đã thanh toán'&&!isQL())return toast('Chỉ Quản lý được hủy đơn đã thanh toán');
   if(!confirm('Hủy đơn '+o.ma+' ('+fmt(o.total)+')?'))return;const ly='';
@@ -343,7 +348,7 @@ function recHtml(o,tam){const L=(a,b)=>`<div class="l"><span>${a}</span><span>${
   return `<h3>${esc(SHOP)}</h3><p>${esc(S.set.addr)}</p><p>${esc(S.set.phone)}</p><p><b>${tam?'PHIẾU TẠM TÍNH':'HÓA ĐƠN'} ${esc(o.ma)}</b></p>${tam?'<p>(Chưa thanh toán)</p>':''}<p>${esc(o.ngay)} ${esc(o.gio||'')}${o.ban?' · Bàn '+esc(o.ban):''}</p>${o.nv?`<p>NV: ${esc(o.nv)}</p>`:''}<hr>`+o.items.map(i=>L(`${esc(i.sl)} x ${esc(i.ten)}`,fmt(i.sl*i.gia))).join('')+'<hr>'+(o.gg?L('Giảm giá','-'+fmt(o.gg)):'')+(o.thue?L('VAT '+esc(S.set.vat)+'%',fmt(o.thue)):'')+L(`<b>${tam?'TẠM TÍNH':'TỔNG'}</b>`,`<b>${fmt(o.total)}</b>`)+(tam?'':L(esc(o.pay),'')+(o.dua?L('Khách đưa',fmt(o.dua))+L('Tiền thừa',fmt(o.dua-o.total)):''))+qrBill(o)+'<hr><p>'+esc(S.set.foot)+'</p>'}
 function reprint(id,tam){const o=S.orders.find(x=>x.id===id);if(!o)return;if(!tam&&o.tt!=='Đã thanh toán')return toast('Chỉ in hóa đơn cho đơn đã thanh toán');inHD(o,tam)}
 function prt(h){$('#pgs').textContent='@page{size:80mm auto;margin:3mm}';$('#pa').innerHTML='<div class="rb80">'+h+'</div>';document.body.classList.add('pr');window.print();setTimeout(()=>{document.body.classList.remove('pr');$('#pgs').textContent=''},800)}
-document.addEventListener('keydown',e=>{if(e.key==='F9'&&payOpen){e.preventDefault();doPay()}});
+document.addEventListener('keydown',e=>{if(e.key==='F9'&&curPg==='order'){e.preventDefault();if($('#md').style.display!=='block')openPay()}});
 /* ===== In qua máy tính: máy khác gửi lệnh vào hàng chờ "prints" trên Firebase, máy đặt làm máy in nhận và tự in ===== */
 // Gửi dữ liệu đơn (không gửi HTML) – máy in tự dựng hóa đơn bằng recHtml nên không chạy được mã lạ.
 const isPrinter=()=>ld(localStorage,'gc_printer',0)===1;
